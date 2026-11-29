@@ -1,10 +1,6 @@
 package com.stickersanimated.kissing.ui;
 
-import android.Manifest;
 import android.app.ProgressDialog;
-import android.content.Intent;
-import android.content.pm.PackageManager;
-import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.graphics.drawable.Drawable;
 import com.google.android.material.textfield.TextInputLayout;
@@ -13,7 +9,6 @@ import androidx.appcompat.app.AppCompatActivity;
 import android.net.Uri;
 import android.os.Bundle;
 
-import android.provider.MediaStore;
 import android.text.Editable;
 import android.text.TextUtils;
 import android.text.TextWatcher;
@@ -22,6 +17,7 @@ import android.view.MenuItem;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowManager;
+import android.webkit.MimeTypeMap;
 import android.webkit.URLUtil;
 import android.widget.Button;
 import android.widget.EditText;
@@ -39,9 +35,15 @@ import com.squareup.picasso.Picasso;
 import com.squareup.picasso.Target;
 
 import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
 
-import androidx.core.app.ActivityCompat;
-import androidx.core.content.ContextCompat;
+import androidx.activity.result.ActivityResultCallback;
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.PickVisualMediaRequest;
+import androidx.activity.result.contract.ActivityResultContracts;
 import es.dmoral.toasty.Toasty;
 import okhttp3.MultipartBody;
 import retrofit2.Call;
@@ -73,7 +75,6 @@ public class EditActivity extends AppCompatActivity implements  ProgressRequestB
     private ImageView image_view_edit_activity_user_profile;
     private TextView text_view_name_user;
     private ProgressDialog register_progress_load;
-    private int PICK_IMAGE = 1557;
     private String imageUrl;
     private ImageView image_view_edit_activity_name_edit_photo;
 
@@ -110,65 +111,92 @@ public class EditActivity extends AppCompatActivity implements  ProgressRequestB
         this.image_view_edit_activity_user_profile=(ImageView) findViewById(R.id.image_view_edit_activity_user_profile);
         this.edit_button=(Button) findViewById(R.id.edit_button);
     }
+    /**
+     * The system photo picker, for the profile picture.
+     *
+     * <p>What was here asked for READ_EXTERNAL_STORAGE, which Android 13 and up
+     * no longer grant to anybody, so the request was refused the moment it was
+     * made and the picker never opened: on a current phone this button did
+     * nothing at all. The picker needs no permission, so there is nothing to ask
+     * for and nothing to refuse.
+     */
+    private final ActivityResultLauncher<PickVisualMediaRequest> photoPicker =
+            registerForActivityResult(new ActivityResultContracts.PickVisualMedia(),
+                    new ActivityResultCallback<Uri>() {
+                        @Override
+                        public void onActivityResult(Uri uri) {
+                            if (uri != null) {
+                                onPhotoPicked(uri);
+                            }
+                        }
+                    });
+
     private void SelectImage() {
-        if (ContextCompat.checkSelfPermission(EditActivity.this, Manifest.permission.READ_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
-            ActivityCompat.requestPermissions(EditActivity.this, new String[] {Manifest.permission.READ_EXTERNAL_STORAGE }, 0);
-        }else{
-            Intent i = new Intent(Intent.ACTION_PICK,android.provider.MediaStore.Video.Media.EXTERNAL_CONTENT_URI);
-            i.setType("image/*");
-            startActivityForResult(i, PICK_IMAGE);
-        }
+        photoPicker.launch(new PickVisualMediaRequest.Builder()
+                .setMediaType(ActivityResultContracts.PickVisualMedia.ImageOnly.INSTANCE)
+                .build());
     }
-    @Override
-    public void onRequestPermissionsResult(int requestCode,
-                                           String[] permissions, int[] grantResults) {
-        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
-        switch (requestCode) {
-            case 0: {
-                if (grantResults.length > 0 && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
-                    SelectImage();
-                }
-                return;
+
+    /**
+     * Copies the picked image into the cache so it can be uploaded.
+     *
+     * <p>The upload needs a File, and a picked image is a URI that may be handed
+     * over by any app on the phone - it does not have to be a file this app can
+     * open by path, and since Android 10 it usually is not. The old code asked
+     * MediaStore for a DATA path and got either nothing or a path it was not
+     * allowed to read.
+     */
+    private void onPhotoPicked(Uri uri) {
+        // Name the copy after what it actually is: the server sees this name and
+        // the picked image is as likely to be a PNG or a WebP as a JPEG.
+        final String mime = getContentResolver().getType(uri);
+        String extension = "jpg";
+        if (mime != null) {
+            final String fromMime = MimeTypeMap.getSingleton().getExtensionFromMimeType(mime);
+            if (!TextUtils.isEmpty(fromMime)) {
+                extension = fromMime;
             }
         }
+
+        final File copy = new File(getCacheDir(), "profile_upload." + extension);
+        InputStream in = null;
+        OutputStream out = null;
+        try {
+            in = getContentResolver().openInputStream(uri);
+            if (in == null) {
+                throw new IOException("nothing to read at " + uri);
+            }
+            out = new FileOutputStream(copy);
+            final byte[] buffer = new byte[8192];
+            int read;
+            while ((read = in.read(buffer)) != -1) {
+                out.write(buffer, 0, read);
+            }
+            out.flush();
+        } catch (IOException e) {
+            Log.w("EditActivity", "could not copy the picked image", e);
+            Toasty.error(getApplicationContext(),
+                    getString(R.string.error_image_read), Toast.LENGTH_SHORT).show();
+            return;
+        } finally {
+            closeQuietly(in);
+            closeQuietly(out);
+        }
+
+        imageUrl = copy.getAbsolutePath();
+        Picasso.get()
+                .load(copy)
+                .error(R.drawable.profile)
+                .placeholder(R.drawable.profile)
+                .into(image_view_edit_activity_user_profile);
     }
-    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
 
-        super.onActivityResult(requestCode, resultCode, data);
-
-        if (requestCode == PICK_IMAGE && resultCode == RESULT_OK
-                && null != data) {
-
-
-            Uri selectedImage = data.getData();
-            String[] filePathColumn = {MediaStore.Video.Media.DATA};
-
-            Cursor cursor = getContentResolver().query(selectedImage,
-                    filePathColumn, null, null, null);
-            cursor.moveToFirst();
-
-            int columnIndex = cursor.getColumnIndex(filePathColumn[0]);
-            String picturePath = cursor.getString(columnIndex);
-            cursor.close();
-
-
-            imageUrl = picturePath  ;
-
-            File file = new File(imageUrl);
-            Picasso.get()
-                    .load(file)
-                    .error(R.drawable.profile)
-                    .placeholder(R.drawable.profile)
-                    .into(image_view_edit_activity_user_profile);
-        } else {
-
-            Log.i("SonaSys", "resultCode: " + resultCode);
-            switch (resultCode) {
-                case 0:
-                    Log.i("SonaSys", "User cancelled");
-                    break;
-                case -1:
-                    break;
+    private static void closeQuietly(java.io.Closeable stream) {
+        if (stream != null) {
+            try {
+                stream.close();
+            } catch (IOException ignored) {
+                // Nothing useful to do about a failed close.
             }
         }
     }

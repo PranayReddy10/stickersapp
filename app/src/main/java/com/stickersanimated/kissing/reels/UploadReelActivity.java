@@ -18,6 +18,10 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.annotation.Nullable;
+import androidx.activity.result.ActivityResultCallback;
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.PickVisualMediaRequest;
+import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.appcompat.widget.Toolbar;
 
@@ -34,7 +38,6 @@ import es.dmoral.toasty.Toasty;
 /** Pick a video or photo, caption it, and post it as a reel. */
 public class UploadReelActivity extends AppCompatActivity {
 
-    private static final int PICK_MEDIA = 4211;
 
     private ImageView preview;
     private LinearLayout pickPrompt;
@@ -192,24 +195,30 @@ public class UploadReelActivity extends AppCompatActivity {
         return text.toString();
     }
 
+    /**
+     * The system photo picker, which shows the user's photos and videos without
+     * the app asking for any permission, and falls back to the document chooser
+     * on versions that do not have it.
+     */
+    private final ActivityResultLauncher<PickVisualMediaRequest> mediaPicker =
+            registerForActivityResult(new ActivityResultContracts.PickVisualMedia(),
+                    new ActivityResultCallback<Uri>() {
+                        @Override
+                        public void onActivityResult(Uri uri) {
+                            if (uri != null) {
+                                onMediaPicked(uri);
+                            }
+                        }
+                    });
+
     private void pickMedia() {
-        final Intent intent = new Intent(Intent.ACTION_GET_CONTENT);
-        intent.setType("*/*");
-        intent.putExtra(Intent.EXTRA_MIME_TYPES, new String[]{"video/*", "image/*"});
-        intent.addCategory(Intent.CATEGORY_OPENABLE);
-        startActivityForResult(Intent.createChooser(intent, getString(R.string.reel_pick)), PICK_MEDIA);
+        mediaPicker.launch(new PickVisualMediaRequest.Builder()
+                .setMediaType(ActivityResultContracts.PickVisualMedia.ImageAndVideo.INSTANCE)
+                .build());
     }
 
-    @Override
-    protected void onActivityResult(int requestCode, int resultCode, @Nullable Intent data) {
-        super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode != PICK_MEDIA || resultCode != Activity.RESULT_OK || data == null) {
-            return;
-        }
-        picked = data.getData();
-        if (picked == null) {
-            return;
-        }
+    private void onMediaPicked(Uri uri) {
+        picked = uri;
 
         final String mime = getContentResolver().getType(picked);
         type = mime != null && mime.startsWith("image/") ? "photo" : ReelApi.TYPE_VIDEO;

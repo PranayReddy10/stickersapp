@@ -14,7 +14,6 @@ import android.database.Cursor;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
-import android.graphics.Color;
 import android.graphics.Paint;
 import android.graphics.PorterDuff;
 import android.graphics.PorterDuffXfermode;
@@ -24,7 +23,7 @@ import android.net.Uri;
 import android.os.AsyncTask;
 import android.provider.MediaStore;
 
-import androidx.activity.result.ActivityResult;
+import androidx.activity.result.PickVisualMediaRequest;
 import androidx.activity.result.ActivityResultCallback;
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
@@ -58,8 +57,6 @@ import android.widget.Toast;
 
 import com.orhanobut.hawk.Hawk;
 
-import com.sangcomz.fishbun.FishBun;
-import com.sangcomz.fishbun.adapter.image.impl.GlideAdapter;
 
 import com.stickersanimated.kissing.BuildConfig;
 import com.stickersanimated.kissing.Manager.PrefManager;
@@ -157,9 +154,21 @@ public class UploadActivity extends AppCompatActivity implements  ProgressReques
     boolean isPickTrayImg = false;
     private CropType currentCropType;
 
+    /** Key under which {@link #pickingFor} and the crop shape survive a restart. */
+    private static final String STATE_PICKING_FOR = "picking_for";
+    private static final String STATE_CROP_TYPE = "crop_type";
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        if (savedInstanceState != null) {
+            pickingFor = savedInstanceState.getInt(STATE_PICKING_FOR,
+                    SELECT_GALLERY_IMAGE_CODE_TO_STICKER);
+            final String shape = savedInstanceState.getString(STATE_CROP_TYPE);
+            if (shape != null) {
+                currentCropType = CropType.valueOf(shape);
+            }
+        }
         mainpath = getFilesDir() + "/" + "stickers_asset";
 
         PrefManager prf = new PrefManager(getApplicationContext());
@@ -277,16 +286,37 @@ public class UploadActivity extends AppCompatActivity implements  ProgressReques
     private void pickTrayImageWithCrop(CropType cropType) {
         this.currentCropType = cropType;
         isPickTrayImg = true;
-        Intent intent = new Intent(Intent.ACTION_PICK, MediaStore.Images.Media.EXTERNAL_CONTENT_URI);
-        imageLauncher.launch(intent);
+        launchCropPicker();
     }
 
     private void pickStickerImageWithCrop(CropType cropType) {
         this.currentCropType = cropType;
         isPickTrayImg = false;
-        Intent intent = new Intent(Intent.ACTION_PICK, MediaStore.Images.Media.EXTERNAL_CONTENT_URI);
-        imageLauncher.launch(intent);
+        launchCropPicker();
     }
+
+    /** Opens the system photo picker, then the cropper on whatever comes back. */
+    private void launchCropPicker() {
+        cropPicker.launch(new PickVisualMediaRequest.Builder()
+                .setMediaType(ActivityResultContracts.PickVisualMedia.ImageOnly.INSTANCE)
+                .build());
+    }
+
+    private final ActivityResultLauncher<PickVisualMediaRequest> cropPicker =
+            registerForActivityResult(new ActivityResultContracts.PickVisualMedia(),
+                    new ActivityResultCallback<Uri>() {
+                        @Override
+                        public void onActivityResult(Uri uri) {
+                            if (uri == null) {
+                                return;
+                            }
+                            if (currentCropType == CropType.OVAL) {
+                                launchOvalCropper(uri);
+                            } else if (currentCropType == CropType.SQUARE) {
+                                launchSquareCropper(uri);
+                            }
+                        }
+                    });
 
     @SuppressLint("NotifyDataSetChanged")
     ActivityResultLauncher<CropImageContractOptions> cropImageLauncher = registerForActivityResult(new CropImageContract(), result -> {
@@ -313,29 +343,6 @@ public class UploadActivity extends AppCompatActivity implements  ProgressReques
             // Handle the error
         }
     });
-
-    ActivityResultLauncher<Intent> imageLauncher = registerForActivityResult(
-            new ActivityResultContracts.StartActivityForResult(),
-            new ActivityResultCallback<ActivityResult>() {
-                @Override
-                public void onActivityResult(ActivityResult result) {
-                    if (result.getResultCode() == Activity.RESULT_OK) {
-                        try {
-                            if (result.getData() != null) {
-                                Uri croppedImageUri = result.getData().getData();
-
-                                if (currentCropType == CropType.OVAL) {
-                                    launchOvalCropper(croppedImageUri);
-                                } else if (currentCropType == CropType.SQUARE) {
-                                    launchSquareCropper(croppedImageUri);
-                                }
-                            }
-                        } catch (Exception e) {
-                            Log.d("TAG", "" + e.getLocalizedMessage());
-                        }
-                    }
-                }
-            });
 
     private void launchOvalCropper(Uri sourceUri) {
         CropImageOptions cropOptions = new CropImageOptions();
@@ -477,27 +484,77 @@ public class UploadActivity extends AppCompatActivity implements  ProgressReques
     public static final int REMOVE_BG__IMAGE_CODE_TO_TRY_IMAGE = 1562;
 
 
-    private void openAblum(int code) {
-        FishBun.with(UploadActivity.this)
-                .setImageAdapter(new GlideAdapter())
-                .setMaxCount(1)
-                .exceptGif(true)
-                .setMinCount(1)
-                .setActionBarColor(Color.parseColor("#25D366"), Color.parseColor("#25D366"), false)
-                .setActionBarTitleColor(Color.parseColor("#ffffff"))
-                .startAlbumWithOnActivityResult(code) ;
+    /**
+     * Which of the two slots the picker was opened for, so the one callback below
+     * knows where the image is going.
+     *
+     * <p>The old code carried this in the request code, which the system handed
+     * back. A picker callback does not get one, and the picker is a separate
+     * activity that can outlive this one on a phone short of memory, so it is
+     * saved and restored alongside the crop shape.
+     */
+    private int pickingFor = SELECT_GALLERY_IMAGE_CODE_TO_STICKER;
 
+    @Override
+    protected void onSaveInstanceState(@NonNull Bundle outState) {
+        super.onSaveInstanceState(outState);
+        outState.putInt(STATE_PICKING_FOR, pickingFor);
+        if (currentCropType != null) {
+            outState.putString(STATE_CROP_TYPE, currentCropType.name());
+        }
     }
-    public String getPath(Uri uri)
-    {
-        String[] projection = { MediaStore.Images.Media.DATA };
-        Cursor cursor = getContentResolver().query(uri, projection, null, null, null);
-        if (cursor == null) return null;
-        int column_index =             cursor.getColumnIndexOrThrow(MediaStore.Images.Media.DATA);
-        cursor.moveToFirst();
-        String s=cursor.getString(column_index);
-        cursor.close();
-        return s;
+
+    /**
+     * The system photo picker.
+     *
+     * <p>It shows the user's own gallery, in an activity that belongs to the
+     * system rather than to this app, and hands back a single URI this app may
+     * read. The in-app gallery it replaces read MediaStore itself, which needed
+     * READ_MEDIA_IMAGES - a permission Google Play only allows an app that cannot
+     * do its job through a picker. This one can. On versions without the picker
+     * the contract falls back to the document chooser, which needs no permission
+     * either, so there is nothing to ask for on any version.
+     */
+    private final ActivityResultLauncher<PickVisualMediaRequest> galleryPicker =
+            registerForActivityResult(new ActivityResultContracts.PickVisualMedia(),
+                    new ActivityResultCallback<Uri>() {
+                        @Override
+                        public void onActivityResult(Uri uri) {
+                            if (uri != null) {
+                                // Null is the user backing out of the picker.
+                                onGalleryImagePicked(pickingFor, uri);
+                            }
+                        }
+                    });
+
+    private void openAblum(int code) {
+        pickingFor = code;
+        galleryPicker.launch(new PickVisualMediaRequest.Builder()
+                .setMediaType(ActivityResultContracts.PickVisualMedia.ImageOnly.INSTANCE)
+                .build());
+    }
+
+    /** Hands the picked image to the editor, for the slot it was picked for. */
+    private void onGalleryImagePicked(int destination, Uri uri) {
+        Bitmap bitmap = null;
+        try {
+            bitmap = MediaStore.Images.Media.getBitmap(getContentResolver(), uri);
+        } catch (IOException e) {
+            e.printStackTrace();
+        } catch (OutOfMemoryError e) {
+            // A full-size camera photo can be larger than the heap allows.
+            e.printStackTrace();
+        }
+
+        if (bitmap == null) {
+            Toast.makeText(this, R.string.error_image_read, Toast.LENGTH_SHORT).show();
+            return;
+        }
+
+        File file = getFileFromBitmap(bitmap);
+        EditImageActivity.start(this, file.getAbsolutePath(), file.getAbsolutePath(),
+                destination == SELECT_GALLERY_IMAGE_CODE_TO_TRY_IMAGE
+                        ? EDITOR_IMAGE_CODE_TO_TRY_IMAGE : EDITOR_IMAGE_CODE_TO_STICKER);
     }
     @Override
     public void onActivityResult(int requestCode, int resultCode, Intent data) {
@@ -505,30 +562,6 @@ public class UploadActivity extends AppCompatActivity implements  ProgressReques
         if (resultCode == RESULT_OK) {
             // System.out.println("RESULT_OK");
             switch (requestCode) {
-                case SELECT_GALLERY_IMAGE_CODE_TO_STICKER : {
-                    ArrayList<Uri> dk = data.getParcelableArrayListExtra(FishBun.INTENT_PATH);
-                    Uri filepath=  dk.get(0) ;
-                    Bitmap bitmap =null;
-                    try {
-                        bitmap = MediaStore.Images.Media.getBitmap(this.getContentResolver(), filepath);
-                    } catch (IOException e) {
-                    }
-                    File file =  getFileFromBitmap(bitmap);
-                    EditImageActivity.start(this, file.getAbsolutePath() ,file.getAbsolutePath(), EDITOR_IMAGE_CODE_TO_STICKER);
-                    break;
-                }
-                case SELECT_GALLERY_IMAGE_CODE_TO_TRY_IMAGE : {
-                    ArrayList<Uri> dk = data.getParcelableArrayListExtra(FishBun.INTENT_PATH);
-                    Uri filepath=  dk.get(0) ;
-                    Bitmap bitmap =null;
-                    try {
-                        bitmap = MediaStore.Images.Media.getBitmap(this.getContentResolver(), filepath);
-                    } catch (IOException e) {
-                    }
-                    File file =  getFileFromBitmap(bitmap);
-                    EditImageActivity.start(this,file.getAbsolutePath() ,file.getAbsolutePath(), EDITOR_IMAGE_CODE_TO_TRY_IMAGE);
-                }
-
                 case REMOVE_BG_IMAGE_CODE_TO_STICKER: {
                     String newFilePath = data.getStringExtra(CutOut.CUTOUT_EXTRA_RESULT);
 
@@ -600,88 +633,6 @@ public class UploadActivity extends AppCompatActivity implements  ProgressReques
 
             }
         }
-/*
-        if (requestCode == 1003) {
-            if (resultCode == Activity.RESULT_OK) {
-                ArrayList<Uri> uries;
-                uries = data.getParcelableArrayListExtra(FishBun.INTENT_PATH);
-
-                CropImage.ActivityBuilder cropImge =   CropImage.activity(uries.get(0))
-                        .setGuidelines(CropImageView.Guidelines.ON)
-                        .setActivityTitle("Crop Your TryImage")
-                        .setAllowFlipping(true)
-                        .setFixAspectRatio(true)
-                        .setScaleType(CropImageView.ScaleType.FIT_CENTER)
-                        .setActivityMenuIconColor(R.color.black)
-                        .setCropMenuCropButtonIcon(R.drawable.ic_check);
-                if(Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                    cropImge.setCropShape(CropImageView.CropShape.RECTANGLE);
-                }else{
-                    cropImge.setCropShape(CropImageView.CropShape.OVAL);
-                }
-                Intent intent = cropImge.getIntent(UploadActivity.this);
-                startActivityForResult(intent,PICK_IMAGE_TRAY_CIRCLE );
-            }
-        }
-        if (requestCode == 1004) {
-            if (resultCode == Activity.RESULT_OK) {
-                ArrayList<Uri> uries;
-                uries = data.getParcelableArrayListExtra(FishBun.INTENT_PATH);
-
-                CropImage.ActivityBuilder cropImge =   CropImage.activity(uries.get(0))
-                        .setGuidelines(CropImageView.Guidelines.ON)
-                        .setActivityTitle("Crop Your TryImage")
-                        .setAllowFlipping(true)
-                        .setFixAspectRatio(true)
-                        .setScaleType(CropImageView.ScaleType.FIT_CENTER)
-                        .setCropShape(CropImageView.CropShape.RECTANGLE)
-                        .setActivityMenuIconColor(R.color.black)
-                        .setCropMenuCropButtonIcon(R.drawable.ic_check);
-                Intent intent = cropImge.getIntent(UploadActivity.this);
-                startActivityForResult(intent, PICK_IMAGE_TRAY_RECTANGLE);
-            }
-        }
-        if (requestCode == 1005) {
-            if (resultCode == Activity.RESULT_OK) {
-                ArrayList<Uri> uries;
-                uries = data.getParcelableArrayListExtra(FishBun.INTENT_PATH);
-
-                CropImage.ActivityBuilder cropImge =   CropImage.activity(uries.get(0))
-                        .setGuidelines(CropImageView.Guidelines.ON)
-                        .setActivityTitle("Crop Your TryImage")
-                        .setAllowFlipping(true)
-                        .setFixAspectRatio(true)
-                        .setScaleType(CropImageView.ScaleType.FIT_CENTER)
-                        .setActivityMenuIconColor(R.color.black)
-                        .setCropMenuCropButtonIcon(R.drawable.ic_check);
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                    cropImge.setCropShape(CropImageView.CropShape.RECTANGLE);
-                } else {
-                    cropImge.setCropShape(CropImageView.CropShape.OVAL);
-                }
-                Intent intent = cropImge.getIntent(UploadActivity.this);
-                startActivityForResult(intent, PICK_IMAGE_STICKER_ADD_CIRCLE);
-            }
-        }
-        if (requestCode == 1006) {
-            if (resultCode == Activity.RESULT_OK) {
-                ArrayList<Uri> uries;
-                uries = data.getParcelableArrayListExtra(FishBun.INTENT_PATH);
-
-                CropImage.ActivityBuilder cropImge =   CropImage.activity(uries.get(0))
-                        .setGuidelines(CropImageView.Guidelines.ON)
-                        .setActivityTitle("Crop Your TryImage")
-                        .setAllowFlipping(true)
-                        .setFixAspectRatio(true)
-                        .setScaleType(CropImageView.ScaleType.FIT_CENTER)
-                        .setActivityMenuIconColor(R.color.black)
-                        .setCropMenuCropButtonIcon(R.drawable.ic_check);
-                cropImge.setCropShape(CropImageView.CropShape.RECTANGLE);
-
-                Intent intent = cropImge.getIntent(UploadActivity.this);
-                startActivityForResult(intent, PICK_IMAGE_STICKER_ADD_RECTANGLE);
-            }
-        }*/
         if (requestCode == CutOut.CUTOUT_ACTIVITY_REQUEST_CODE) {
 
             if (resultCode == RESULT_OK) {
@@ -896,21 +847,12 @@ public class UploadActivity extends AppCompatActivity implements  ProgressReques
             }
         }
     }
-    private void openAblumWithPermissionsCheck(int code) {
-        /*if (ActivityCompat.checkSelfPermission(this, Manifest.permission.READ_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
-            ActivityCompat.requestPermissions(this, new String[]{Manifest.permission.READ_EXTERNAL_STORAGE}, code);
-            return;
-        }*/
-        openAblum(code);
+    public void SelectTrayImage() {
+        openAblum(SELECT_GALLERY_IMAGE_CODE_TO_TRY_IMAGE);
     }
 
-    public void SelectTrayImage(){
-
-        openAblumWithPermissionsCheck(SELECT_GALLERY_IMAGE_CODE_TO_TRY_IMAGE);
-    }
-    public void addSticker(){
-
-        openAblumWithPermissionsCheck(SELECT_GALLERY_IMAGE_CODE_TO_STICKER);
+    public void addSticker() {
+        openAblum(SELECT_GALLERY_IMAGE_CODE_TO_STICKER);
     }
 
     public void upload(){
