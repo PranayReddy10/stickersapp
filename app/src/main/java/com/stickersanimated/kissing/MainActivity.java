@@ -1,9 +1,6 @@
 package com.stickersanimated.kissing;
 
-import android.Manifest;
-import android.content.pm.PackageManager;
 import android.os.Bundle;
-import androidx.core.app.ActivityCompat;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
@@ -38,7 +35,6 @@ public class MainActivity extends AppCompatActivity implements GetStickers.Callb
     public static final String EXTRA_STICKER_PACK_NAME = "sticker_pack_name";
     public static final String EXTRA_STICKERPACK = "stickerpack";
     private static final String TAG = MainActivity.class.getSimpleName();
-    private final String[] PERMISSIONS = {Manifest.permission.WRITE_EXTERNAL_STORAGE, Manifest.permission.READ_EXTERNAL_STORAGE};
     public static String path;
     ArrayList<String> strings;
     StickerAdapter adapter;
@@ -61,7 +57,6 @@ public class MainActivity extends AppCompatActivity implements GetStickers.Callb
         mDownloadFiles = new ArrayList<>();
         mEmojis.add("");
         adapter = new StickerAdapter(this, stickerPacks);
-        getPermissions();
         setContentView(R.layout.activity_main);
         toolbar = findViewById(R.id.toolbar);
         setSupportActionBar(toolbar);
@@ -73,18 +68,6 @@ public class MainActivity extends AppCompatActivity implements GetStickers.Callb
         LoadPackes();
     }
 
-    private void getPermissions() {
-        int perm = ActivityCompat.checkSelfPermission(this, Manifest.permission.WRITE_EXTERNAL_STORAGE);
-
-        if (perm != PackageManager.PERMISSION_GRANTED) {
-            // We don't have permission so prompt the user
-            ActivityCompat.requestPermissions(
-                    this,
-                    PERMISSIONS,
-                    1
-            );
-        }
-    }
     public void LoadPackes(){
         Retrofit retrofit = apiClient.getClient();
         apiRest service = retrofit.create(apiRest.class);

@@ -169,6 +169,7 @@
     <string name="image_chooser_message">Choose an image to cut</string>
 
     <string name="no_images">no found the image</string>
+    <string name="error_image_read">That image could not be opened. Try another one.</string>
     <string name="images">%d images</string>
     <string name="apply">Apply</string>
 

@@ -42,7 +42,6 @@ import top.defaults.checkerboarddrawable.CheckerboardDrawable;
 public class EditorActivity extends AppCompatActivity {
 
     private static final int INTRO_REQUEST_CODE = 4;
-    private static final int WRITE_EXTERNAL_STORAGE_CODE = 1;
     private static final int IMAGE_CHOOSER_REQUEST_CODE = 2;
     private static final int CAMERA_REQUEST_CODE = 3;
 

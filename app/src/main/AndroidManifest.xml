@@ -7,8 +7,18 @@
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="28" />
     <uses-permission android:name="com.android.vending.BILLING" />
-    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
     <uses-permission android:name="com.google.android.gms.permission.AD_ID" />
+    <!-- Picking a photo goes through the system photo picker, which hands back one
+         URI the app may read and needs no permission of its own. Google Play only
+         allows the broad media permissions for an app that cannot work through a
+         picker, which this one can, so they are removed rather than merely left
+         out: a library's own manifest would otherwise merge them back in. -->
+    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES"
+        tools:node="remove" />
+    <uses-permission android:name="android.permission.READ_MEDIA_VIDEO"
+        tools:node="remove" />
+    <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED"
+        tools:node="remove" />
     <!-- Android 13 and up: notifications are dropped until the user grants this, which
          HomeActivity asks for on first run. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
@@ -35,9 +45,6 @@
             android:screenOrientation="portrait"
             tools:replace="android:exported" />
 
-        <activity
-            android:name=".editor.picchooser.SelectPictureActivity"
-            android:screenOrientation="fullSensor" />
         <activity
             android:name=".editor.editimage.EditImageActivity"
             android:screenOrientation="portrait"
